@@ -33,13 +33,14 @@ if (Test-Path -LiteralPath $manifestPath) {
 }
 
 $linkPath = Join-Path (Join-Path $profileDir 'node_modules') $packageName
-if (Test-Path -LiteralPath $linkPath) {
-  $item = Get-Item -LiteralPath $linkPath -Force
-  if ($item.LinkType -eq 'Junction') {
-    # rmdir removes only the reparse point; the package directory is untouched.
-    & cmd.exe /c rmdir "$linkPath"
-    Write-Host "removed $linkPath"
-  }
+# Get-Item, not Test-Path: Test-Path follows the link, so a dangling junction
+# (left behind by a moved checkout) would be skipped and never cleaned up.
+$item = Get-Item -LiteralPath $linkPath -Force -ErrorAction SilentlyContinue
+if ($null -ne $item -and $item.LinkType -eq 'Junction') {
+  # rmdir removes only the reparse point; the package directory is untouched.
+  & cmd.exe /c rmdir "$linkPath"
+  if ($LASTEXITCODE -ne 0) { throw "could not unlink $linkPath" }
+  Write-Host "removed $linkPath"
 }
 
 Write-Host 'uninstalled. Reload the window (Ctrl+R) or restart DeepSeek Harness.'

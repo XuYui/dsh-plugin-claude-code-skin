@@ -38,6 +38,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 安装后 profile HMR 会自动重载：浏览器端样式与首页卡片立即生效，宿主端的用量
 路由在重载时注册。如果窗口还是旧样子，按 `Ctrl + R` 刷新页面即可。
 
+> **移动 / 改名了这个目录怎么办**：profile 里的 junction 存的是绝对路径，目录一挪
+> 链接就悬空，DSH 会当作没装这个插件（侧栏回到默认外观）。在新位置重跑一次
+> `install.ps1` 就会自动改指，不需要先卸载。
+
 卸载：
 
 ```powershell
