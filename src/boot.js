@@ -246,9 +246,10 @@ function mountHero() {
       const hour = new Date(Number(row.createdAt)).getHours();
       byHour.set(hour, (byHour.get(hour) ?? 0) + 1);
       if (typeof row.model === "string" && row.model.length > 0) {
-        const entry = byModel.get(row.model) ?? { model: row.model, sessions: 0, tokens: 0 };
+        const entry = byModel.get(row.model) ?? { model: row.model, sessions: 0, tokens: 0, cacheRead: 0 };
         entry.sessions += 1;
         entry.tokens += Number(row.tokens ?? 0);
+        entry.cacheRead += Number(row.cacheReadTokens ?? 0);
         byModel.set(row.model, entry);
       }
     }
@@ -265,18 +266,20 @@ function mountHero() {
     let favoriteCount = 0;
     let models = [];
     for (const entry of byModel.values()) {
+      entry.totalTokens = entry.tokens + entry.cacheRead;
       if (entry.sessions > favoriteCount) {
         favorite = entry.model;
         favoriteCount = entry.sessions;
       }
       models.push(entry);
     }
-    models = models.sort((a, b) => b.tokens - a.tokens);
+    models = models.sort((a, b) => b.totalTokens - a.totalTokens);
     return {
       sessions: rows.length,
       messages,
       tokens,
       cacheRead,
+      totalTokens: tokens + cacheRead,
       activeDays: days.size,
       currentStreak: streak.current,
       longestStreak: streak.longest,
@@ -312,10 +315,17 @@ function mountHero() {
   };
 
   const renderTiles = (grid, summary) => {
+    // "Total tokens" is every token the profile put through the model: the
+    // newly processed ones plus everything served from the prompt cache, which
+    // on a long agent session is the overwhelming majority.
+    const tokenSplit =
+      summary.cacheRead > 0
+        ? `${compact(summary.tokens)} new · ${String(Math.round((summary.cacheRead / summary.totalTokens) * 100))}% cached`
+        : `${compact(summary.tokens)} new`;
     const tiles = [
       ["Sessions", String(summary.sessions)],
       ["Messages", String(summary.messages)],
-      ["Total tokens", compact(summary.tokens)],
+      ["Total tokens", compact(summary.totalTokens), tokenSplit],
       ["Active days", String(summary.activeDays)],
       ["Current streak", `${String(summary.currentStreak)}d`],
       ["Longest streak", `${String(summary.longestStreak)}d`],
@@ -323,9 +333,10 @@ function mountHero() {
       ["Favorite model", summary.favorite === null ? "—" : summary.favorite],
     ];
     grid.replaceChildren(
-      ...tiles.map(([key, value]) => {
+      ...tiles.map(([key, value, sub]) => {
         const tile = h("div", "cc-tile");
         tile.append(h("span", "cc-tile-k", key), h("span", "cc-tile-v", value));
+        if (sub !== undefined) tile.append(h("span", "cc-tile-sub", sub));
         return tile;
       }),
     );
@@ -342,7 +353,7 @@ function mountHero() {
       row.append(
         h("span", "cc-model-name", entry.model),
         h("span", "cc-model-meta", `${String(entry.sessions)} sessions`),
-        h("span", "cc-model-tokens", compact(entry.tokens)),
+        h("span", "cc-model-tokens", compact(entry.totalTokens)),
       );
       list.append(row);
     }
@@ -367,12 +378,17 @@ function mountHero() {
     const sessions = Number(cell.dataset.sessions ?? 0);
     const messages = Number(cell.dataset.messages ?? 0);
     const tokens = Number(cell.dataset.tokens ?? 0);
+    const newTokens = Number(cell.dataset.newTokens ?? 0);
+    const cachedTokens = Number(cell.dataset.cacheTokens ?? 0);
     const lines = [h("span", "cc-heat-tip-day", dayLabel(cell.dataset.day ?? ""))];
     if (sessions === 0) {
       lines.push(h("span", "cc-heat-tip-none", "No sessions recorded"));
     } else {
       const meta = messages > 0 ? `${plural(sessions, "session")} · ${plural(messages, "message")}` : plural(sessions, "session");
       lines.push(h("strong", "cc-heat-tip-tokens", `${exact(tokens)} tokens`));
+      if (cachedTokens > 0) {
+        lines.push(h("span", "cc-heat-tip-meta", `${compact(newTokens)} new · ${compact(cachedTokens)} cached`));
+      }
       lines.push(h("span", "cc-heat-tip-meta", meta));
     }
     tip.replaceChildren(...lines);
@@ -413,10 +429,11 @@ function mountHero() {
     const days = new Map();
     for (const row of rows) {
       const key = dayKey(Number(row.createdAt));
-      const entry = days.get(key) ?? { sessions: 0, messages: 0, tokens: 0 };
+      const entry = days.get(key) ?? { sessions: 0, messages: 0, newTokens: 0, cacheTokens: 0 };
       entry.sessions += 1;
       entry.messages += Number(row.messages ?? 0);
-      entry.tokens += Number(row.tokens ?? 0);
+      entry.newTokens += Number(row.tokens ?? 0);
+      entry.cacheTokens += Number(row.cacheReadTokens ?? 0);
       days.set(key, entry);
     }
     const cells = [];
@@ -427,7 +444,9 @@ function mountHero() {
       const key = dayKey(date.getTime());
       const entry = days.get(key);
       const count = entry?.sessions ?? 0;
-      const tokens = entry?.tokens ?? 0;
+      const newTokens = entry?.newTokens ?? 0;
+      const cacheTokens = entry?.cacheTokens ?? 0;
+      const tokens = newTokens + cacheTokens;
       const messages = entry?.messages ?? 0;
       const level = count === 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : 3;
       const cell = h("span", `cc-heat-cell is-${String(level)}`);
@@ -435,6 +454,8 @@ function mountHero() {
       cell.dataset.sessions = String(count);
       cell.dataset.messages = String(messages);
       cell.dataset.tokens = String(tokens);
+      cell.dataset.newTokens = String(newTokens);
+      cell.dataset.cacheTokens = String(cacheTokens);
       if (count === 0) {
         cell.setAttribute("aria-hidden", "true");
       } else {
@@ -444,7 +465,7 @@ function mountHero() {
         cell.setAttribute("role", "img");
         cell.setAttribute(
           "aria-label",
-          `${dayLabel(key)}: ${exact(tokens)} tokens, ${plural(count, "session")}, ${plural(messages, "message")}`,
+          `${dayLabel(key)}: ${compact(tokens)} tokens, ${plural(count, "session")}, ${plural(messages, "message")}`,
         );
       }
       cells.push(cell);
@@ -459,10 +480,12 @@ function mountHero() {
       return;
     }
     const cached = summary.cacheRead;
-    const cacheNote = cached > 0 ? ` ${compact(cached)} tokens were served from the prompt cache.` : "";
+    const share = summary.totalTokens > 0 ? Math.round((cached / summary.totalTokens) * 100) : 0;
+    const cacheNote =
+      cached > 0 ? ` ${compact(cached)} more tokens (${String(share)}% of the total) came from the prompt cache.` : "";
     if (summary.tokens >= GATSBY_TOKENS) {
       const multiple = Math.round((summary.tokens / GATSBY_TOKENS) * 10) / 10;
-      foot.textContent = `Well past one Great Gatsby (=120K tokens): ${String(multiple)}× the novel.${cacheNote}`;
+      foot.textContent = `Well past one Great Gatsby (=120K tokens): ${String(multiple)}× the novel in new tokens.${cacheNote}`;
       return;
     }
     const percent = Math.round((summary.tokens / GATSBY_TOKENS) * 100);

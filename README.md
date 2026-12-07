@@ -80,13 +80,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 | --- | --- |
 | Sessions | 顶层会话数（不含子代理会话） |
 | Messages | 各会话的用户消息数合计（`titleInput.count`） |
-| Total tokens | 新处理的 token = 未命中缓存的输入 + 输出 + 缓存写入 |
+| Total tokens | 全部经过模型的 token = 未命中缓存输入 + 输出 + 缓存写入 + 缓存命中；格子下方小字给出「新 token · 缓存占比」拆分 |
 | Active days | 有会话创建的日历天数 |
 | Current / Longest streak | 连续活跃天数（今天或昨天有会话才算 current） |
 | Peak hour | 会话创建时间出现最多的那个小时 |
 | Favorite model | 会话数最多的模型（读 `modelSelection.lastUsed`） |
 | 热力图 | 近 287 天，按天统计「会话创建数」，4 级色阶；悬停或 `Tab` 聚焦某格会弹出该天的读数 |
-| 页脚 | `120K tokens ≈ 一本《了不起的盖茨比》` 的换算，并单列缓存命中的 token |
+| 页脚 | 用「新 token」折算 `120K ≈ 一本《了不起的盖茨比》`，并单列缓存命中的量与占比 |
+
+> 长会话每一步都会把上下文重新发一遍，命中的部分走 prompt cache。缓存命中同样计入
+> 真实用量（按缓存价计费），所以 `Total tokens` 通常远大于「新 token」——agent
+> 场景里 95%+ 都是缓存命中，这个比例是正常的。
 
 热力图的每一格是一天，悬停（或用 `Tab` 聚焦有数据的那一格）会显示当天的读数：
 
@@ -95,7 +99,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 | 悬停卡片里的行 | 口径 |
 | --- | --- |
 | 日期 | 格子对应的那一天（本地时区，如 `Wed, Nov 18, 2026`） |
-| token | 当天**新建**的会话累计用掉的 token，与卡片「Total tokens」同口径（未命中缓存的输入 + 输出 + 缓存写入），按会话创建时间归到当天 |
+| token | 当天**新建**的会话累计用掉的 token 总量（含缓存命中），与卡片「Total tokens」同口径，按会话创建时间归到当天 |
+| new / cached | 同一批 token 拆成「新处理」与「缓存命中」两段 |
 | 会话 / 消息 | 当天新建的会话数与这些会话的用户消息数；灰色格显示「No sessions recorded」 |
 
 `Models` 标签页按模型汇总会话数与 token。路由只监听本机回环地址、只读、
