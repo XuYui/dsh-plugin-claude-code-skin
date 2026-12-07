@@ -67,21 +67,47 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 首页卡片由两部分组成：
 
-- **宿主半边**（`lib/index.js`）注册一个只读路由 `GET /claude-code-skin/usage`，
-  扫描 `$DSH_HOME/storages/session_projcache/sessions/session-*.json`（DSH 自己
-  的会话投影缓存），按文件 mtime 做缓存，返回每个会话的
-  `{createdAt, messages, turns, tokens, cacheReadTokens, model, title}`。
+- **宿主半边**（`lib/index.js` + `lib/ledger.js`）注册只读路由
+  `GET /claude-code-skin/usage`。它扫描
+  `$DSH_HOME/storages/session_projcache/sessions/session-*.json`（DSH 自己的
+  会话投影缓存），按文件 mtime 做缓存，并把结果**合并进一份持久账本**：
+  `$DSH_HOME/storages/claude-code-skin/usage-ledger.json`。
 - **浏览器半边**（`src/boot.js`）把卡片挂到 DSH 首页里那处空白的
   `.hero .body` 上，按 `All / 30d / 7d` 过滤后现算指标。
+
+### 3.1 持久账本：删掉对话也不丢历史
+
+投影缓存只是缓存——删除会话时它的投影文件也会消失，只读缓存的统计会跟着变小。
+账本把每个会话的最后一次快照留下来：
+
+```
+$DSH_HOME/storages/claude-code-skin/usage-ledger.json
+├── sessions   # 每个会话一份快照：day / messages / tokens / cacheRead / model
+└── days       # 由 sessions 重建的按天汇总，方便其他工具直接读
+```
+
+合并规则：
+
+- **只增不减**：token 与消息数取 `max(旧值, 新值)`，投影文件被重写、回滚或半写入
+  都不会让历史缩水；同一会话反复扫描只按最终值计一次，不会重复累加。
+- **删除保留**：账本里的会话即使从缓存消失也继续参与统计，接口里标
+  `deleted: true`。
+- **草稿不计**：没有任何消息和 token 的会话（只打开过的新会话页）不写入账本，
+  避免空会话污染 Session 数和活跃天数。
+- 写入是原子的（临时文件 + rename）：首次变更立刻落盘，之后的突发变更每 10 秒
+  合并写一次；文件损坏会被重命名为 `.corrupt-<时间戳>` 并重新开始，不影响路由。
+
+**边界**：账本从 v1.2.0 起开始积累。在此之前的已删除会话，投影缓存和
+`~/.dsh/sessions/` 的事件日志里都已经没有，无法追回；之后删除的都会保留。
 
 指标口径：
 
 | 卡片项 | 口径 |
 | --- | --- |
-| Sessions | 顶层会话数（不含子代理会话） |
-| Messages | 各会话的用户消息数合计（`titleInput.count`） |
+| Sessions | 账本里记录过的会话数（含已删除；空会话不计） |
+| Messages | 各会话的用户消息数合计（`titleInput.count`，取历史最大值） |
 | Total tokens | 全部经过模型的 token = 未命中缓存输入 + 输出 + 缓存写入 + 缓存命中；格子下方小字给出「新 token · 缓存占比」拆分 |
-| Active days | 有会话创建的日历天数 |
+| Active days | 有记录会话的日历天数（含已删除会话） |
 | Current / Longest streak | 连续活跃天数（今天或昨天有会话才算 current） |
 | Peak hour | 会话创建时间出现最多的那个小时 |
 | Favorite model | 会话数最多的模型（读 `modelSelection.lastUsed`） |
@@ -101,11 +127,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 | 日期 | 格子对应的那一天（本地时区，如 `Wed, Nov 18, 2026`） |
 | token | 当天**新建**的会话累计用掉的 token 总量（含缓存命中），与卡片「Total tokens」同口径，按会话创建时间归到当天 |
 | new / cached | 同一批 token 拆成「新处理」与「缓存命中」两段 |
-| 会话 / 消息 | 当天新建的会话数与这些会话的用户消息数；灰色格显示「No sessions recorded」 |
+| 会话 / 消息 | 当天记录的会话数与这些会话的用户消息数（含此后被删除的会话）；灰色格显示「No sessions recorded」 |
 
-`Models` 标签页按模型汇总会话数与 token。路由只监听本机回环地址、只读、
-不返回任何凭据或会话正文；拿不到数据时卡片会退化成「Usage summary unavailable」，
-不会报错。
+`Models` 标签页按模型汇总会话数与 token。路由只监听本机回环地址，不返回任何
+凭据或会话正文；账本写在 `$DSH_HOME/storages/claude-code-skin/` 下；拿不到数据时
+卡片会退化成「Usage summary unavailable」，不会报错。
 
 ## 四、目录结构
 
@@ -114,7 +140,8 @@ dsh-plugin-claude-code-skin/
 ├── package.json           # dsh.bundle.patch + dsh.client 声明
 ├── cordis.patch.yml       # bundle 补丁：插入 claude-code-skin 这一行
 ├── lib/
-│   ├── index.js           # 宿主半边：只读用量路由 + 投影缓存聚合
+│   ├── index.js           # 宿主半边：只读用量路由 + 扫描与合并
+│   ├── ledger.js          # 持久账本：按会话快照与按天汇总，原子写入
 │   ├── client.js          # 构建产物：懒加载 CJS 包（样式 + 首页卡片）
 │   └── skin.css           # 构建产物：样式表副本，便于阅读
 ├── src/
@@ -142,8 +169,9 @@ node scripts\build.mjs
   `data-composer-*`、`data-step-process*`、`--dsw-*` 令牌，以及首页
   `.hero .body` 这处空白容器。少数规则用 `[class*="_local"]` 匹配 CSS Module
   的局部名；大版本升级若改动这些局部名，对应几处会退回默认外观，但不会破坏功能。
-- 纯绘制 + 一个只读路由：不注册工具、不发模型请求、不改会话数据；宿主代码只
-  读投影缓存文件，不写任何文件。
+- 纯绘制 + 一个只读路由：不注册工具、不发模型请求、不改会话数据；宿主代码只读
+  投影缓存，唯一的写入是 `$DSH_HOME/storages/claude-code-skin/usage-ledger.json`
+  这份统计账本。
 - 未触碰本机上任何 Claude / Anthropic 相关的程序、配置或缓存；造型参考只来自
   公开网页（Claude Code 终端文档、社区主题仓库）。
 

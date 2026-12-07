@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-claude-code-skin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Claude Code 风格的 DSH 界面皮肤：终端质感、等宽字体、⏺ / ⎿ / ✻ 行首符号与珊瑚色强调",
   "type": "module",
@@ -30,6 +30,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/ledger.js",
     "lib/client.js",
     "lib/skin.css",
     "cordis.patch.yml"
